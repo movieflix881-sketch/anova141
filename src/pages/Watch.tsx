@@ -35,7 +35,7 @@ import { titlesMatchStrictly, titlesMatchAny, isPlaceholderTitle } from '../lib/
 
 import { getDynamicAnimeFallbackBanner, getDynamicAnimeFallbackPoster } from '../data/verifiedImages';
 import animeProvider from '../services/animeProvider';
-import { aniFlowInventoryCategory, aniFlowSeasonMatches } from '../lib/multiServerEligibility';
+import { aniFlowAudioIdentity, aniFlowInventoryCategory, aniFlowSeasonMatches } from '../lib/multiServerEligibility';
 import {
   nextManualSelectionState,
   shouldTriggerAutoFailover,
@@ -3958,7 +3958,37 @@ export function Watch() {
         aliases: aliasesList,
         season: derivedSeasonNumber,
       },
-      { signal: ctrl.signal }
+      {
+        signal: ctrl.signal,
+        progressive: true,
+        onPartial: (partialData) => {
+          if (
+            cancelled || ctrl.signal.aborted || activeRouteKeyRef.current !== reqRouteKey ||
+            reqSeq !== catServersReqSeqRef.current ||
+            !partialData?.success || Number(partialData.episode) !== epNum ||
+            !doesUpstreamPayloadMatchLockedAnime(partialData, {
+              expectedTitle: title,
+              expectedAlId: alNumeric,
+              expectedMalId: malNumeric,
+              expectedFormat: formatVal,
+            })
+          ) return;
+
+          setAniVaultServers((previous) => {
+            if (ctrl.signal.aborted || activeRouteKeyRef.current !== reqRouteKey || reqSeq !== catServersReqSeqRef.current) return previous;
+            const next = { ...partialData, episode: epNum, backupResolved: false, partial: true };
+            if (!previous?.success || Number(previous.episode) !== epNum) return next;
+            return {
+              ...previous,
+              ...animeProvider.mergeServerCategoriesAdditively(previous, next),
+              episode: epNum,
+              backupResolved: false,
+              partial: true,
+            };
+          });
+          setAniVaultServersLoading(false);
+        },
+      }
     ).then(async (primaryData) => {
       if (cancelled || ctrl.signal.aborted || activeRouteKeyRef.current !== reqRouteKey || reqSeq !== catServersReqSeqRef.current) return;
       const validPrimary =

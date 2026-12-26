@@ -21,7 +21,7 @@ import {
   rankCategorizedServerItems,
 } from '../server/anivaultClient';
 import { shouldHoldPlaybackErrorState } from '../src/lib/watchServerSelection';
-import { aniFlowInventoryCategory, aniFlowSeasonMatches } from '../src/lib/multiServerEligibility';
+import { aniFlowAudioIdentity, aniFlowInventoryCategory, aniFlowSeasonMatches } from '../src/lib/multiServerEligibility';
 import {
   detectLanguageAndCategory,
   default as animeProvider,
@@ -34,7 +34,7 @@ import {
   getProviderAwareServerDedupeKey,
   mergeProviderCompletionState,
 } from '../src/lib/seasonDubHelper';
-import { apiCache, normalizeAndCleanEpisodes } from '../src/lib/api';
+import { api, apiCache, normalizeAndCleanEpisodes } from '../src/lib/api';
 
 function jsonResponse(body: any, status: number = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -55,6 +55,58 @@ function makeBucket(season: number, episodes: Array<{ id: string; episode: numbe
 }
 
 describe('AnOvA Permanent Season-wise & Episode-wise Dub/Server Fix Suite', () => {
+  it('consumes progressive categorized-server NDJSON while retaining the final compatible payload', async () => {
+    const originalFetch = globalThis.fetch;
+    const partials: any[] = [];
+    let requestedUrl = '';
+    globalThis.fetch = (async (input) => {
+      requestedUrl = String(input);
+      return new Response([
+        JSON.stringify({ type: 'partial', payload: { success: true, partial: true, episode: 2, categories: { sub: [{ id: 'early-sub' }] } } }),
+        JSON.stringify({ type: 'complete', payload: { success: true, partial: false, episode: 2, categories: { sub: [{ id: 'early-sub' }, { id: 'final-sub' }] } } }),
+      ].join('\n') + '\n', { headers: { 'Content-Type': 'application/x-ndjson' } });
+    }) as typeof fetch;
+
+    try {
+      const result = await api.getAniVaultCategorizedServers(
+        'Progressive Test', 2, 'sub', { id: '154587' }, { progressive: true, onPartial: (payload) => partials.push(payload) }
+      );
+      assert.match(requestedUrl, /progressive=1/);
+      assert.equal(partials.length, 1);
+      assert.equal(partials[0].categories.sub[0].id, 'early-sub');
+      assert.equal(result.categories.sub.length, 2);
+      assert.equal(result.partial, false);
+
+      globalThis.fetch = (async () => new Response(
+        JSON.stringify({ success: true, episode: 2, categories: { sub: [{ id: 'legacy-json' }] } }),
+        { headers: { 'Content-Type': 'application/json' } }
+      )) as typeof fetch;
+      const legacyProxyResult = await api.getAniVaultCategorizedServers(
+        'Progressive Test', 2, 'sub', { id: '154587' }, { progressive: true }
+      );
+      assert.equal(legacyProxyResult.categories.sub[0].id, 'legacy-json');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('keeps AniFlow generic Dub language unknown and classifies only explicit language metadata', () => {
+    assert.deepEqual(aniFlowAudioIdentity({ audio: 'dub' }), { category: 'embed', lang: 'unknown' });
+    assert.deepEqual(
+      aniFlowAudioIdentity({ audio: 'dub', audioTracks: [{ lang: 'hi', label: 'Hindi' }] }),
+      { category: 'hindiDub', lang: 'hindi' }
+    );
+    assert.deepEqual(
+      aniFlowAudioIdentity({ audio: 'dub', audioTracks: [{ language: 'English' }] }),
+      { category: 'englishDub', lang: 'english' }
+    );
+    assert.equal(
+      aniFlowInventoryCategory({ audio: 'multi', audioTracks: [{ lang: 'ja' }, { lang: 'en' }] }),
+      'embed',
+      'AniFlow multi-track sources stay Embed until Watch verifies actual switching'
+    );
+  });
+
   it('1. Single-season anime resolves Season 1 cleanly without false season bumps', () => {
     const serverSeason = deriveCanonicalSeasonNumber({
       titles: ['Solo Leveling', 'Ore dake Level Up na Ken'],
@@ -437,6 +489,7 @@ describe('AnOvA Permanent Season-wise & Episode-wise Dub/Server Fix Suite', () =
         return jsonResponse({ success: false, data: null }, 404);
       }) as any;
 
+      const progressiveDeltas: any[] = [];
       const s1 = await aniVaultGetCategorizedServers({
         id: '991001',
         anilistId: 991001,
@@ -445,7 +498,12 @@ describe('AnOvA Permanent Season-wise & Episode-wise Dub/Server Fix Suite', () =
         ep: 1,
         season: 1,
         type: 'dub',
+        onProgress: (delta) => progressiveDeltas.push(delta),
       });
+      assert.ok(
+        progressiveDeltas.some((delta) => delta.provider === 'anivexa' || delta.provider === 'renime' || delta.provider === 'zanix'),
+        'Normalized provider deltas should be emitted before the aggregate promise resolves'
+      );
       assert.equal(s1.seasonNumber, 1);
       assert.equal(s1.hasHindiDub, true);
       assert.ok(s1.categories.hindiDub.some((x: any) => /S1|Hindi/i.test(String(x.name || ''))));

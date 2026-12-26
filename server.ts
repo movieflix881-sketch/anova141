@@ -985,10 +985,40 @@ async function startServer() {
       const type = (req.query.type === 'sub' ? 'sub' : 'dub') as 'sub' | 'dub';
       const rawZanixId = String(req.query.zanixId || '').trim().replace(/^zanix-/i, '');
       const zanixId = rawZanixId || (id && /^zanix-/i.test(id) ? id.slice(6) : undefined);
-      const result = await aniVaultGetCategorizedServers({ id, title, aliases, format, ep: episode, season, type, malId, anilistId, zanixId });
+      const progressive = req.query.progressive === '1';
+      if (progressive) {
+        res.status(200);
+        res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store, no-transform');
+        res.setHeader('X-Accel-Buffering', 'no');
+        res.flushHeaders();
+      }
+      const result = await aniVaultGetCategorizedServers({
+        id, title, aliases, format, ep: episode, season, type, malId, anilistId, zanixId,
+        ...(progressive ? {
+          onProgress: (partial: any) => {
+            if (!res.writableEnded && !res.destroyed) {
+              res.write(`${JSON.stringify({ type: 'partial', payload: { success: true, ...partial } })}\n`);
+              if (typeof (res as any).flush === 'function') (res as any).flush();
+            }
+          },
+        } : {}),
+      });
+      if (progressive) {
+        if (!res.writableEnded && !res.destroyed) {
+          res.end(`${JSON.stringify({ type: 'complete', payload: { success: true, ...result } })}\n`);
+        }
+        return;
+      }
       res.setHeader('Cache-Control', 'no-store');
       return res.json({ success: true, ...result });
     } catch (err: any) {
+      if (res.headersSent) {
+        if (!res.writableEnded && !res.destroyed) {
+          res.end(`${JSON.stringify({ type: 'error', payload: { success: false, error: err?.message || 'Failed to get categorized servers' } })}\n`);
+        }
+        return;
+      }
       return res.status(500).json({ success: false, error: err?.message || 'Failed to get categorized servers' });
     }
   });

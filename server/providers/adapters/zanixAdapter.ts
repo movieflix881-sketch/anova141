@@ -2235,6 +2235,14 @@ export async function discoverZanixServersForEpisode(params: {
   titles?: string[];
   format?: string;
   ep: number;
+  onProgress?: (result: {
+    connected: boolean;
+    animeId: string | null;
+    episodeId: string | null;
+    sub: ZanixServerEntry[];
+    dub: ZanixServerEntry[];
+    raw: ZanixServerEntry[];
+  }) => void;
 }): Promise<{
   connected: boolean;
   animeId: string | null;
@@ -2252,7 +2260,7 @@ export async function discoverZanixServersForEpisode(params: {
     format: params.format,
     episode: params.ep,
   });
-  return {
+  const result = {
     connected: matched.configured && matched.ok,
     animeId: matched.animeId,
     episodeId: matched.episodeId,
@@ -2260,4 +2268,6 @@ export async function discoverZanixServersForEpisode(params: {
     dub: matched.dub,
     raw: matched.raw,
   };
+  try { params.onProgress?.(result); } catch {}
+  return result;
 }

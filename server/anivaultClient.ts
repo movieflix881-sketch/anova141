@@ -4299,6 +4299,7 @@ export async function aniVaultGetCategorizedServers(params: {
   malId?: number;
   anilistId?: number;
   zanixId?: string;
+  onProgress?: (partial: any) => void;
 }) {
   const ep = Math.max(1, Number(params.ep) || 1);
   const activeType: 'sub' | 'dub' = params.type === 'dub' ? 'dub' : 'sub';
@@ -4635,6 +4636,29 @@ export async function aniVaultGetCategorizedServers(params: {
         immediatePrequelEpisodes: immediatePrequelEpCount,
         expectedEpisodesCount,
         expectedEpisodeTitle,
+        onProgress: ({ provider, items }) => {
+          const categories: Record<string, any[]> = {};
+          for (const item of items || []) {
+            const category = String(item?.category || 'unknownAudio');
+            (categories[category] ||= []).push(item);
+          }
+          if (Object.keys(categories).length > 0) {
+            try {
+              params.onProgress?.({
+                success: true,
+                partial: true,
+                provider: 'renime',
+                providerStatus: { renime: { status: 'partial', source: provider } },
+                animeTitle,
+                anilistId: effectiveAlId,
+                malId: effectiveMalId,
+                episode: ep,
+                seasonNumber: detectedSeasonNum,
+                categories,
+              });
+            } catch {}
+          }
+        },
       });
     })();
 
@@ -4674,6 +4698,34 @@ export async function aniVaultGetCategorizedServers(params: {
           titles: wawTitleCandidates,
           format: expectedFmt,
           ep: globalEp,
+          onProgress: ({ provider, byCategory }) => {
+            const categories = Object.fromEntries(
+              Object.entries(byCategory || {}).map(([key, items]) => [
+                key,
+                (Array.isArray(items) ? items : []).map((item: any) => ({
+                  ...item,
+                  category: item?.category || key,
+                  provider: item?.provider || `anivexa:${provider}`,
+                })),
+              ])
+            );
+            if (Object.values(categories).some((items: any) => items.length > 0)) {
+              try {
+                params.onProgress?.({
+                  success: true,
+                  partial: true,
+                  provider: 'anivexa',
+                  providerStatus: { anivexa: { status: 'partial', source: provider } },
+                  animeTitle,
+                  anilistId: effectiveAlId,
+                  malId: effectiveMalId,
+                  episode: ep,
+                  seasonNumber: detectedSeasonNum,
+                  categories,
+                });
+              } catch {}
+            }
+          },
         }),
         6500,
         { sub: [], englishDub: [], hindiDub: [], koreanDub: [], embed: [], byCategory: {}, dubGroups: [], partial: true, incompleteProviders: ['anivexa:timeout'] }
@@ -4692,6 +4744,52 @@ export async function aniVaultGetCategorizedServers(params: {
           titles: wawTitleCandidates,
           format: expectedFmt,
           ep: globalEp,
+          onProgress: (result) => {
+            const categories: Record<string, any[]> = { sub: [], englishDub: [], multiAudio: [], raw: [], embed: [] };
+            const append = (entries: any[], target: 'sub' | 'englishDub' | 'raw') => {
+              for (const entry of entries || []) {
+                if (!entry?.name) continue;
+                const category = target === 'raw' ? 'raw' : (entry.isMultiAudio ? 'multiAudio' : target);
+                const isEmbed = Boolean(entry.cloudflareProtected || !entry.playableDirect);
+                const itemCategory = target === 'raw' ? 'raw' : isEmbed ? 'embed' : category;
+                const provider = `zanix:${entry.resolver || entry.serverId || 'r-cloud'}:${entry.category || target}:${entry.episodeId || ''}`;
+                (categories[itemCategory] ||= []).push({
+                  id: entry.id,
+                  name: entry.name,
+                  category: itemCategory,
+                  provider,
+                  railwaySource: 'zanix',
+                  railwayServerName: entry.serverId || entry.resolver || entry.name,
+                  type: target === 'raw' ? 'raw' : target === 'sub' ? 'sub' : 'dub',
+                  lang: target === 'raw' ? String(entry.lang || 'unknown') : target === 'sub' ? 'japanese' : 'english',
+                  playbackType: isEmbed ? 'iframe' : 'hls',
+                  isAv: !isEmbed,
+                  status: entry.cloudflareProtected ? 'cloudflare_protected' : (entry.status || 'ready'),
+                  tag: entry.cloudflareProtected ? 'CF-Iframe' : (isEmbed ? 'Zanix Embed' : entry.isMultiAudio ? 'Zanix Multi-Audio' : 'Zanix HLS'),
+                  embedUrl: entry.embedUrl || null,
+                });
+              }
+            };
+            append(result.sub, 'sub');
+            append(result.dub, 'englishDub');
+            append(result.raw, 'raw');
+            if (Object.values(categories).some((items) => items.length > 0)) {
+              try {
+                params.onProgress?.({
+                  success: true,
+                  partial: true,
+                  provider: 'zanix',
+                  providerStatus: { zanix: { status: result.connected ? 'partial' : 'empty' } },
+                  animeTitle,
+                  anilistId: effectiveAlId,
+                  malId: effectiveMalId,
+                  episode: ep,
+                  seasonNumber: detectedSeasonNum,
+                  categories,
+                });
+              } catch {}
+            }
+          },
         }),
         5000,
         { connected: false, animeId: null, episodeId: null, sub: [], dub: [], raw: [] }

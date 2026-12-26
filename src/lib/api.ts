@@ -3123,7 +3123,7 @@ export const api = {
     episode: number = 1,
     type: 'sub' | 'dub' = 'dub',
     ids?: { id?: string; malId?: number; anilistId?: number; zanixId?: string; format?: string; aliases?: string[]; season?: number },
-    options?: { signal?: AbortSignal }
+    options?: { signal?: AbortSignal; progressive?: boolean; onPartial?: (payload: any) => void }
   ) => {
     try {
       const params = new URLSearchParams();
@@ -3142,10 +3142,43 @@ export const api = {
       if (title) params.set('title', title);
       params.set('ep', String(episode));
       params.set('type', type);
+      if (options?.progressive) params.set('progressive', '1');
       const res = await fetch(`/api/anivault/categorized-servers?${params.toString()}`, {
         signal: options?.signal,
       });
       if (!res.ok) return null;
+      if (options?.progressive && res.body?.getReader) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffered = '';
+        let completed: any = null;
+        const consumeLine = (line: string) => {
+          if (!line.trim()) return;
+          let event: any;
+          try { event = JSON.parse(line); } catch { return; }
+          if (event?.type === 'partial' && event.payload?.success) {
+            try { options.onPartial?.(event.payload); } catch {}
+          } else if (event?.type === 'complete') {
+            completed = event.payload || null;
+          } else if (event?.type === 'error') {
+            completed = event.payload || null;
+          } else if (!event?.type && event?.success) {
+            // Tolerate an older reverse proxy that ignores the opt-in stream parameter.
+            completed = event;
+          }
+        };
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffered += decoder.decode(value, { stream: true });
+          const lines = buffered.split('\n');
+          buffered = lines.pop() || '';
+          for (const line of lines) consumeLine(line);
+        }
+        buffered += decoder.decode();
+        consumeLine(buffered);
+        return completed;
+      }
       return await res.json();
     } catch {
       return null;

@@ -133,6 +133,11 @@ export function aniFlowInventoryCategory(source: any): AniFlowInventoryCategory 
     .trim()
     .toLowerCase();
 
+  // A multi-track result stays in Embed until the Watch player verifies real audio switching.
+  if (explicitAudio === 'multi' || explicitType === 'multi' || tracks.length > 1) {
+    return 'embed';
+  }
+
   if (explicitCategory === 'raw' || explicitAudio === 'raw' || explicitType === 'raw') {
     return 'raw';
   }
@@ -177,4 +182,33 @@ export function aniFlowInventoryCategory(source: any): AniFlowInventoryCategory 
   }
 
   return 'embed';
+}
+
+/** Keep generic AniFlow dub sources unclassified until the source reports a real audio language. */
+export function aniFlowAudioIdentity(source: any): { category: string; lang: string } {
+  const sourceCategory = aniFlowInventoryCategory(source);
+  const tracks = Array.isArray(source?.audioTracks) ? source.audioTracks : [];
+  const firstTrack = tracks[0] || {};
+  const language = String(
+    firstTrack?.lang || firstTrack?.language || firstTrack?.id || source?.language || ''
+  ).trim().toLowerCase();
+
+  if (sourceCategory === 'sub') return { category: 'sub', lang: 'japanese' };
+
+  const dubCategoryByLanguage: Record<string, [string, string]> = {
+    en: ['englishDub', 'english'], english: ['englishDub', 'english'], eng: ['englishDub', 'english'],
+    hi: ['hindiDub', 'hindi'], hindi: ['hindiDub', 'hindi'], hin: ['hindiDub', 'hindi'],
+    bn: ['bengaliDub', 'bengali'], bengali: ['bengaliDub', 'bengali'], ben: ['bengaliDub', 'bengali'],
+    ko: ['koreanDub', 'korean'], korean: ['koreanDub', 'korean'], kor: ['koreanDub', 'korean'],
+    ta: ['tamilDub', 'tamil'], tamil: ['tamilDub', 'tamil'], tam: ['tamilDub', 'tamil'],
+    te: ['teluguDub', 'telugu'], telugu: ['teluguDub', 'telugu'], tel: ['teluguDub', 'telugu'],
+    ml: ['malayalamDub', 'malayalam'], malayalam: ['malayalamDub', 'malayalam'], mal: ['malayalamDub', 'malayalam'],
+  };
+
+  if (sourceCategory === 'dub' && dubCategoryByLanguage[language]) {
+    const [category, lang] = dubCategoryByLanguage[language];
+    return { category, lang };
+  }
+
+  return { category: 'embed', lang: language || 'unknown' };
 }
