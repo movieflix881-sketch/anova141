@@ -4,8 +4,8 @@ import { checkAniVaultAdapterHealth } from './anivaultAdapter.ts';
 import { checkAnivexaAdapterHealth } from './anivexaAdapter.ts';
 import { checkRenimeAdapterHealth } from './renimeAdapter.ts';
 import { checkZanixAdapterHealth, resolveZanixUrl } from './zanixAdapter.ts';
-import { checkAniFlowAdapterHealth, resolveAniFlowUrl } from './aniflowAdapter.ts';
 import { checkMovieApiAdapterHealth, resolveMovieApiUrl } from './movieApiAdapter.ts';
+import { checkAniFlowAdapterHealth, resolveAniFlowUrl } from './aniflowAdapter.ts';
 import {
   getAllAdapterTelemetrySnapshots,
   isAdapterEnabled,
@@ -19,8 +19,8 @@ export * from './anivaultAdapter.ts';
 export * from './anivexaAdapter.ts';
 export * from './renimeAdapter.ts';
 export * from './zanixAdapter.ts';
-export * from './aniflowAdapter.ts';
 export * from './movieApiAdapter.ts';
+export * from './aniflowAdapter.ts';
 export * from '../providerConfigStore.ts';
 
 export async function refreshAllAdapterHealth() {
@@ -29,7 +29,7 @@ export async function refreshAllAdapterHealth() {
   resolveAniFlowUrl();
   resolveMovieApiUrl();
 
-  const [anivault, anivexa, renime, zanix, movie_api, aniflow] = await Promise.all([
+  const [anivault, anivexa, renime, zanix, aniflow, movie_api] = await Promise.all([
     checkAniVaultAdapterHealth().catch((e) => ({
       id: 'anivault' as const,
       ok: false,
@@ -74,6 +74,17 @@ export async function refreshAllAdapterHealth() {
       providers: ['r-cloud', 't-cloud'],
       error: e?.message || 'Zanix health check failed',
     })),
+    checkAniFlowAdapterHealth().catch((e) => ({
+      id: 'aniflow' as const,
+      ok: false,
+      configured: resolveAniFlowUrl().configured,
+      healthState: 'offline' as const,
+      status: 0,
+      latencyMs: 0,
+      baseUrl: resolveAniFlowUrl().url,
+      providers: ['aniflow'],
+      error: e?.message || 'AniFlow health check failed',
+    })),
     checkMovieApiAdapterHealth().catch((e) => ({
       id: 'movie_api' as const,
       ok: false,
@@ -84,17 +95,6 @@ export async function refreshAllAdapterHealth() {
       baseUrl: resolveMovieApiUrl().url,
       providers: ['novaverse-movie-api'],
       error: e?.message || 'Movie API health check failed',
-    })),
-    checkAniFlowAdapterHealth().catch((e) => ({
-      id: 'aniflow' as const,
-      ok: false,
-      configured: true,
-      healthState: 'offline' as const,
-      status: 0,
-      latencyMs: 0,
-      baseUrl: resolveAniFlowUrl().url,
-      providers: ['katana', 'flow', 'animex', 'buzz'],
-      error: e?.message || 'AniFlow health check failed',
     })),
   ]);
   return { anivault, anivexa, renime, zanix, aniflow, movie_api };

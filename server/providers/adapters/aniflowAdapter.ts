@@ -1135,12 +1135,35 @@ export async function resolveAniFlowStream(params: {
       error: `Selected AniFlow server ${chosen.name} does not contain Japanese Sub audio.`,
     };
   }
-  if (reqType === 'dub' && chosen.category === 'sub') {
-    return {
-      ok: false,
-      unavailable: true,
-      error: `Selected AniFlow server ${chosen.name} is Sub-only and cannot be served as Dub.`,
-    };
+  if (reqType === 'dub') {
+    const verifiedMulti = chosen.category === 'multiAudio'
+      && chosen.audioLanguagesVerified
+      && chosen.audioLanguages.length >= 2;
+
+    const concreteDub = chosen.category.endsWith('Dub');
+
+    if (!concreteDub && !verifiedMulti) {
+      return {
+        ok: false,
+        unavailable: true,
+        error: `Selected AniFlow server ${chosen.name} is not a verified Dub source.`,
+      };
+    }
+
+    if (reqLangNorm && !['dub', 'multi', 'unknown'].includes(reqLangNorm)) {
+      const requestedSpec = getSpecForLangOrCategory(reqLangNorm);
+      const languageAvailable = verifiedMulti
+        ? chosen.audioLanguages.includes(requestedSpec.lang)
+        : chosen.category === requestedSpec.category || chosen.lang === requestedSpec.lang;
+
+      if (!languageAvailable) {
+        return {
+          ok: false,
+          unavailable: true,
+          error: `Selected AniFlow server ${chosen.name} does not provide ${requestedSpec.lang} audio.`,
+        };
+      }
+    }
   }
 
   // Verify chosen HLS manifest actually serves valid #EXTM3U (reject Cloudflare 502/404 HTML error bodies cleanly)

@@ -20,7 +20,6 @@ import { RealLoaderOverlay } from '../components/RealLoaderOverlay';
 import { AnimeLowerSections } from '../components/AnimeLowerSections';
 import { startTopLoading, finishTopLoading, preloadAnimeMedia } from '../lib/topLoadingManager';
 import { isInvalidImage, fetchAnimeMetadata, markImageUrlFailed } from '../services/animeMetadataService';
-import animeProvider from '../services/animeProvider';
 import {
   getZanixAnimeDetail,
   getZanixAnimeEpisodes,
@@ -149,6 +148,7 @@ export function Detail() {
   useEffect(() => {
     if (id !== lastIdRef.current) {
       lastIdRef.current = id;
+      hasSwitchedSeasonRef.current = false;
       lockedIdentityRef.current = identityHints;
       startTopLoading();
       setIsMediaResolving(true);
@@ -211,10 +211,6 @@ export function Detail() {
     if (aliasList.length > 0 && !srcParams.has('aliases')) {
       srcParams.set('aliases', aliasList.join('||'));
     }
-    const fmtVal = anime?.format || anime?.type || hints?.format || hints?.type;
-    if (fmtVal && !srcParams.has('format')) {
-      srcParams.set('format', String(fmtVal));
-    }
     fetch(`/api/sdk/sources?id=${encodeURIComponent(id)}&${srcParams.toString()}`, { signal: ctrl.signal })
       .then((r) => (r.ok ? r.json().catch(() => null) : null))
       .then((json) => {
@@ -222,7 +218,6 @@ export function Detail() {
         const tracks: Array<{ label: string; audio: 'sub' | 'dub'; lang?: string }> = [];
         const availLangs: string[] = Array.isArray(json.availableLanguages) ? json.availableLanguages : [];
         const availDubs: string[] = Array.isArray(json.availableDubs) ? json.availableDubs : [];
-        const verifiedMultiLangs: string[] = Array.isArray(json.verifiedMultiLanguages) ? json.verifiedMultiLanguages : [];
         if (availLangs.includes('sub')) {
           tracks.push({ label: 'SUB', audio: 'sub' });
         }
@@ -247,21 +242,15 @@ export function Detail() {
           multiaudio: { lang: 'multi', label: 'Multi-Audio' },
         };
         const seenDub = new Set<string>();
-        for (const rawLang of [...availDubs, ...verifiedMultiLangs]) {
+        for (const rawLang of availDubs) {
           const norm = String(rawLang || '').toLowerCase().trim();
-          if (!norm || norm === 'sub' || norm === 'japanese' || norm === 'unknown' || norm === 'unknownaudio') continue;
+          if (!norm || norm === 'sub') continue;
           const mapped = dubMetaMap[norm];
-          const clientSpec = !mapped ? animeProvider.getClientLanguageSpec(norm) : null;
-          const canonicalLang = mapped ? mapped.lang : (clientSpec && clientSpec.lang !== 'unknown' ? clientSpec.lang : norm.replace(/dub$/, ''));
-          if (!canonicalLang || canonicalLang === 'unknown' || canonicalLang === 'japanese' || seenDub.has(canonicalLang)) continue;
+          const canonicalLang = mapped ? mapped.lang : norm.replace(/dub$/, '');
+          if (!canonicalLang || seenDub.has(canonicalLang)) continue;
           seenDub.add(canonicalLang);
-          const chipLabel = mapped
-            ? mapped.label
-            : clientSpec
-            ? (clientSpec.lang === 'multi' ? 'Multi-Audio' : `${clientSpec.shortLabel} Dub`)
-            : `${canonicalLang.charAt(0).toUpperCase() + canonicalLang.slice(1)} Dub`;
           tracks.push({
-            label: chipLabel,
+            label: mapped ? mapped.label : `${canonicalLang.charAt(0).toUpperCase() + canonicalLang.slice(1)} Dub`,
             audio: 'dub',
             lang: canonicalLang,
           });
@@ -571,6 +560,8 @@ export function Detail() {
         if (currentAnimeIdRef.current !== id) {
           return;
         }
+        // Do not let the initial anime fetch overwrite a user-selected season.
+        if (hasSwitchedSeasonRef.current) return;
         if (res && res.length > 0) {
           setEpisodes((prevEps) => {
             // Keep Zanix per-episode SUB/DUB metadata if already loaded
@@ -1117,8 +1108,11 @@ export function Detail() {
                         <p className="text-[10px] text-gray-400">
                           {sOpt.format || 'TV'}
                           {(() => {
+                            const isSelectedSeason =
+                              selectedSeasonOpt?.seasonNumber === sOpt.seasonNumber &&
+                              String(selectedSeasonOpt?.targetId || '') === String(sOpt.targetId || '');
                             const dispEps =
-                              validSeasonOptions.length === 1 && episodes.length > 0
+                              isSelectedSeason && episodes.length > 0
                                 ? episodes.length
                                 : sOpt.episodes;
                             return dispEps ? ` • ${dispEps} Eps` : '';

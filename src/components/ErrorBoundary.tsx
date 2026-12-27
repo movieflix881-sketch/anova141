@@ -24,23 +24,6 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('Uncaught React Error:', error, errorInfo);
-    const msg = String(error?.message || error || '');
-    const isStaleModuleMismatch =
-      /dispatcher\.(useContext|useState|useEffect|useRef|useMemo)/i.test(msg) ||
-      /reading ['"]useContext['"]/i.test(msg) ||
-      /importing a module script failed/i.test(msg) ||
-      /failed to fetch dynamically imported module/i.test(msg);
-    if (isStaleModuleMismatch && typeof window !== 'undefined') {
-      try {
-        const key = 'anova_chunk_reload_at';
-        const last = Number(sessionStorage.getItem(key) || '0');
-        const now = Date.now();
-        if (!last || now - last > 15_000) {
-          sessionStorage.setItem(key, String(now));
-          window.location.reload();
-        }
-      } catch {}
-    }
   }
 
   public handleReload = () => {
