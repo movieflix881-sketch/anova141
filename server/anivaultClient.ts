@@ -46,12 +46,6 @@ import {
   zanixResolveEpisodeAll,
   zanixResolveSources,
   zanixSearch,
-  discoverAniFlowSourcesForEpisode,
-  resolveAniFlowStream,
-  getCachedAniFlowAvailabilityForAniList,
-  getCachedAniFlowEpisodeFlags,
-  enrichCardsWithAniFlowAvailability,
-  warmAniFlowAvailabilityForAniList,
   parseHlsAudioTracksFromM3u8,
 } from './providers/adapters/index.ts';
 import {
@@ -1646,7 +1640,7 @@ export async function aniVaultSearchPaged(
       score: scoreSearchCardRelevance(card, clean),
     }));
     const hasRelevantMatches = scored.some((x) => x.score > 0);
-    const rawOrderedItems = (hasRelevantMatches && clean.length >= 2
+    const orderedItems = (hasRelevantMatches && clean.length >= 2
       ? scored.filter((x) => x.score > 0)
       : scored
     )
@@ -1655,10 +1649,8 @@ export async function aniVaultSearchPaged(
 
     if (!quick) {
       // Bounded fast enrichment only when a top visible result has a MAL ID and no poster
-      await raceWithTimeout(enrichMissingPostersFromMal(rawOrderedItems.slice(0, 4)), 900, rawOrderedItems);
+      await raceWithTimeout(enrichMissingPostersFromMal(orderedItems.slice(0, 4)), 900, orderedItems);
     }
-
-    const orderedItems = enrichCardsWithAniFlowAvailability(rawOrderedItems);
 
     const total = Math.max(Number(rawPageInfo.total) || 0, orderedItems.length);
     const lastPage = Math.max(
@@ -2260,26 +2252,7 @@ function normalizeHomeMatchTitle(title?: string | null): string {
 
 export async function aniVaultGetHome() {
   const cached = getCache<any>('anivault_home_payload_v6');
-  if (cached) {
-    return {
-      ...cached,
-      spotlight: enrichCardsWithAniFlowAvailability(cached.spotlight || []),
-      trending: enrichCardsWithAniFlowAvailability(cached.trending || []),
-      mostPopular: enrichCardsWithAniFlowAvailability(cached.mostPopular || []),
-      newAdded: enrichCardsWithAniFlowAvailability(cached.newAdded || []),
-      latestEpisode: enrichCardsWithAniFlowAvailability(cached.latestEpisode || []),
-      completedAnimes: enrichCardsWithAniFlowAvailability(cached.completedAnimes || []),
-      mostFavoriteAnimes: enrichCardsWithAniFlowAvailability(cached.mostFavoriteAnimes || []),
-      topUpcomingAnimes: enrichCardsWithAniFlowAvailability(cached.topUpcomingAnimes || []),
-      movies: enrichCardsWithAniFlowAvailability(cached.movies || []),
-      topAiring: cached.topAiring
-        ? {
-            all: enrichCardsWithAniFlowAvailability(cached.topAiring.all || []),
-            dub: enrichCardsWithAniFlowAvailability(cached.topAiring.dub || []),
-          }
-        : undefined,
-    };
-  }
+  if (cached) return cached;
 
   const renimeFetchWithTimeout = async (provider: string) => {
     try {
@@ -2443,22 +2416,7 @@ export async function aniVaultGetHome() {
   if (trending.length > 0 || latestEpisode.length > 0) {
     setCache('anivault_home_payload_v6', payload, 600);
   }
-  return {
-    ...payload,
-    spotlight: enrichCardsWithAniFlowAvailability(payload.spotlight),
-    trending: enrichCardsWithAniFlowAvailability(payload.trending),
-    mostPopular: enrichCardsWithAniFlowAvailability(payload.mostPopular),
-    newAdded: enrichCardsWithAniFlowAvailability(payload.newAdded),
-    latestEpisode: enrichCardsWithAniFlowAvailability(payload.latestEpisode),
-    completedAnimes: enrichCardsWithAniFlowAvailability(payload.completedAnimes),
-    mostFavoriteAnimes: enrichCardsWithAniFlowAvailability(payload.mostFavoriteAnimes),
-    topUpcomingAnimes: enrichCardsWithAniFlowAvailability(payload.topUpcomingAnimes),
-    movies: enrichCardsWithAniFlowAvailability(payload.movies),
-    topAiring: {
-      all: enrichCardsWithAniFlowAvailability(payload.topAiring.all),
-      dub: enrichCardsWithAniFlowAvailability(payload.topAiring.dub),
-    },
-  };
+  return payload;
 }
 
 export async function aniVaultGetSchedule() {
@@ -3000,7 +2958,7 @@ export async function aniVaultGetAnimeDetails(
   const alId = resolved.anilistId;
   const idParam = alId ? `anilistId=${alId}` : `malId=${malId}`;
 
-  const [infoRes, animeRes, bannersRes, recRes, alArtRes, mapRes, seasonPool, tmdbRes, kitsuRes, aniFlowAvail] = await Promise.all([
+  const [infoRes, animeRes, bannersRes, recRes, alArtRes, mapRes, seasonPool, tmdbRes, kitsuRes] = await Promise.all([
     aniVaultFetchJson<any>(`/api/info?${idParam}`, { ttlSec: 900 }),
     malId ? aniVaultFetchJson<any>(`/api/anime?malId=${malId}`, { ttlSec: 900 }) : Promise.resolve({ ok: false, status: 404, data: null }),
     aniVaultFetchJson<any>('/api/anilist/top-banners?limit=200', { ttlSec: 1800 }),
@@ -3010,7 +2968,6 @@ export async function aniVaultGetAnimeDetails(
     getSeasonMediaPool().catch(() => ({ media: [] as any[], banners: {} as Record<string, string>, season: null, seasonYear: null })),
     resolved.title ? aniVaultFetchJson<any>(`/api/tmdb/anime?title=${encodeURIComponent(resolved.title)}`, { ttlSec: 1800, timeoutMs: 4000 }) : Promise.resolve({ ok: false, status: 404, data: null }),
     resolved.title ? aniVaultFetchJson<any>(`/api/kitsu/anime?title=${encodeURIComponent(resolved.title)}`, { ttlSec: 1800, timeoutMs: 4000 }) : Promise.resolve({ ok: false, status: 404, data: null }),
-    alId ? warmAniFlowAvailabilityForAniList(alId, { malId, title: resolved.title || undefined, format: explicitIds?.format || resolved.format || undefined, timeoutMs: 1200 }).catch(() => null) : Promise.resolve(null),
   ]);
 
   const rawInfo = infoRes.ok && infoRes.data ? infoRes.data : null;
@@ -3212,24 +3169,11 @@ export async function aniVaultGetAnimeDetails(
     watchOrder: relations,
     recommendations,
     subAvailable:
-      aniFlowAvail?.hasSub
-        ? true
-        : (d?.status || seasonMatch?.status) === 'NOT_YET_RELEASED' ||
-          String(authoritativeFmt).toUpperCase() === 'MUSIC'
+      (d?.status || seasonMatch?.status) === 'NOT_YET_RELEASED' ||
+      String(authoritativeFmt).toUpperCase() === 'MUSIC'
         ? false
         : true,
-    dubAvailable: aniFlowAvail?.hasDub ? true : (undefined as boolean | undefined),
-    hindiAvailable: aniFlowAvail?.dubLanguages?.includes('hindi') ? true : undefined,
-    availableDubs: aniFlowAvail?.availableDubs?.length ? aniFlowAvail.availableDubs : undefined,
-    language: aniFlowAvail?.hasMultiAudio
-      ? 'Multi-Audio'
-      : aniFlowAvail?.dubLanguages?.includes('hindi')
-      ? 'Hindi'
-      : aniFlowAvail?.hasDub && aniFlowAvail?.hasSub
-      ? 'SUB / DUB'
-      : aniFlowAvail?.hasDub
-      ? 'DUB'
-      : undefined,
+    dubAvailable: undefined as boolean | undefined,
     source: 'anivault',
   };
 }
@@ -3274,7 +3218,7 @@ export async function aniVaultGetEpisodes(
     )
   );
 
-  const [megaplayRes, malEpRes, alEpRes, avxEpRes, seasonPool, infoCountRes, malAnimeDetailRes, hubStruct, aniFlowEp1] = await Promise.all([
+  const [megaplayRes, malEpRes, alEpRes, avxEpRes, seasonPool, infoCountRes, malAnimeDetailRes, hubStruct] = await Promise.all([
     aniVaultFetchJson<any>(`/api/episodes?${idParam}&source=megaplay`, { ttlSec: 600, timeoutMs: 8000 }),
     malId ? aniVaultFetchJson<any>(`/api/mal/anime/${malId}/episodes?page=1`, { ttlSec: 900, timeoutMs: 7000 }) : Promise.resolve({ ok: false, status: 404, data: null }),
     malId ? aniVaultFetchJson<any>(`/api/anilist/episodes?malId=${malId}`, { ttlSec: 900, timeoutMs: 7000 }) : Promise.resolve({ ok: false, status: 404, data: null }),
@@ -3290,33 +3234,7 @@ export async function aniVaultGetEpisodes(
           malId,
           isMovie: false,
         }).catch(() => null),
-    alId
-      ? discoverAniFlowSourcesForEpisode({
-          anilistId: alId,
-          malId,
-          title: resolved.title || undefined,
-          titles: hubLookupTitles,
-          format: explicitIds?.format || resolved.format || undefined,
-          season: reqSeason ?? null,
-          ep: 1,
-          timeoutMs: 1300,
-        }).catch(() => null)
-      : Promise.resolve(null),
   ]);
-
-  const attachAniFlowFlagsToEpisodes = (list: any[]) => {
-    if (!alId || !Array.isArray(list) || list.length === 0) return list;
-    return list.map((epItem) => {
-      const epNum = Number(epItem?.number ?? epItem?.episodeNumber ?? epItem?.seasonEpisodeNumber);
-      const afFlags = getCachedAniFlowEpisodeFlags(alId, epNum);
-      if (!afFlags) return epItem;
-      return {
-        ...epItem,
-        ...(afFlags.hasSub ? { hasSub: true } : {}),
-        ...(afFlags.hasDub ? { hasDub: true } : {}),
-      };
-    });
-  };
 
   const seasonMatch = (seasonPool.media || []).find(
     (m: any) => (alId && Number(m?.id) === alId) || (malId && Number(m?.idMal) === malId)
@@ -3435,7 +3353,7 @@ export async function aniVaultGetEpisodes(
     const movieTitle =
       sanitizeTitleText(primaryEp?.title || alThumbByNum.get(1)?.title || '') ||
       (resolved.title ? `${resolved.title} (Movie)` : 'Full Movie');
-    return attachAniFlowFlagsToEpisodes([
+    return [
       {
         id: primaryEp?.id || `${alId || malId}-movie-1`,
         seasonNumber: 1,
@@ -3447,7 +3365,7 @@ export async function aniVaultGetEpisodes(
         aired: malByNum.get(1)?.aired || undefined,
         isMovie: true,
       },
-    ]);
+    ];
   }
 
   const assignedSeasonNum = reqSeason || 1;
@@ -3494,7 +3412,7 @@ export async function aniVaultGetEpisodes(
       }
       baseList.sort((a, b) => a.episodeNumber - b.episodeNumber);
     }
-    return attachAniFlowFlagsToEpisodes(baseList);
+    return baseList;
   }
 
   if (malEps.length > 0) {
@@ -3537,41 +3455,24 @@ export async function aniVaultGetEpisodes(
       }
       malMapped.sort((a, b) => a.episodeNumber - b.episodeNumber);
     }
-    return attachAniFlowFlagsToEpisodes(malMapped);
+    return malMapped;
   }
 
   if (knownCount > 0) {
-    return attachAniFlowFlagsToEpisodes(
-      Array.from({ length: knownCount }, (_, idx) => {
-        const num = idx + 1;
-        const alInfo = alThumbByNum.get(num);
-        return {
-          id: `${alId || malId}-ep-${num}`,
-          seasonNumber: assignedSeasonNum,
-          seasonEpisodeNumber: num,
-          number: num,
-          episodeNumber: num,
-          providerEpisodeNumber: num,
-          title: sanitizeTitleText(alInfo?.title || '') || `Episode ${num}`,
-          thumbnail: alInfo?.thumbnail || '',
-        };
-      })
-    );
-  }
-
-  if (aniFlowEp1?.ok && aniFlowEp1.items.length > 0) {
-    return attachAniFlowFlagsToEpisodes([
-      {
-        id: `${alId}-ep-1`,
+    return Array.from({ length: knownCount }, (_, idx) => {
+      const num = idx + 1;
+      const alInfo = alThumbByNum.get(num);
+      return {
+        id: `${alId || malId}-ep-${num}`,
         seasonNumber: assignedSeasonNum,
-        seasonEpisodeNumber: 1,
-        number: 1,
-        episodeNumber: 1,
-        providerEpisodeNumber: 1,
-        title: sanitizeTitleText(alThumbByNum.get(1)?.title || '') || 'Episode 1',
-        thumbnail: alThumbByNum.get(1)?.thumbnail || '',
-      },
-    ]);
+        seasonEpisodeNumber: num,
+        number: num,
+        episodeNumber: num,
+        providerEpisodeNumber: num,
+        title: sanitizeTitleText(alInfo?.title || '') || `Episode ${num}`,
+        thumbnail: alInfo?.thumbnail || '',
+      };
+    });
   }
 
   return [];
@@ -3583,9 +3484,8 @@ export interface CategorizedServerItem {
   name: string;
   category: string;
   provider: string;
-  railwaySource?: 'anivault' | 'anikoto' | 'megaplay' | 'desidub' | 'zokoanime' | 'watchanimeworld' | 'animeheaven' | 'external' | 'renime' | 'zanix' | 'aniflow';
+  railwaySource?: 'anivault' | 'anikoto' | 'megaplay' | 'desidub' | 'zokoanime' | 'watchanimeworld' | 'animeheaven' | 'external' | 'renime' | 'zanix';
   railwayServerName?: string;
-  aniflowServerId?: string;
   type: 'sub' | 'dub' | 'raw';
   lang: string;
   playbackType: 'hls' | 'iframe' | 'mp4';
@@ -3596,7 +3496,6 @@ export interface CategorizedServerItem {
   streamUrl?: string | null;
   rawHlsUrl?: string | null;
   audioLanguages?: string[];
-  audioLanguagesVerified?: boolean;
   audioLang?: string;
   audioLanguage?: string;
   audioLabel?: string;
@@ -3605,12 +3504,6 @@ export interface CategorizedServerItem {
   detectedLanguage?: string;
   audioTrack?: string | number | null;
   isMultiAudio?: boolean;
-  multilingual?: boolean;
-  embeddedAudioTracks?: any[];
-  subtitles?: any[];
-  quality?: string;
-  intro?: { start: number; end: number } | null;
-  outro?: { start: number; end: number } | null;
   originalCategory?: string;
   downloadUrl?: string | null;
   downloads?: ServerDownloadLink[];
@@ -4671,7 +4564,6 @@ export async function aniVaultGetCategorizedServers(params: {
       anivexaOutcome,
       renimeOutcome,
       zanixOutcome,
-      aniflowOutcome,
     ] = await Promise.all([
       megaplayTask,
       anikotoTask,
@@ -4794,35 +4686,6 @@ export async function aniVaultGetCategorizedServers(params: {
         5000,
         { connected: false, animeId: null, episodeId: null, sub: [], dub: [], raw: [] }
       ),
-      withTimeoutStatus(
-        discoverAniFlowSourcesForEpisode({
-          anilistId: effectiveAlId,
-          malId: effectiveMalId,
-          title: animeTitle,
-          titles: wawTitleCandidates,
-          format: expectedFmt,
-          season: detectedSeasonNum,
-          ep: globalEp,
-          timeoutMs: 4500,
-        }),
-        5000,
-        {
-          connected: false,
-          ok: false,
-          partial: true,
-          anilistId: effectiveAlId,
-          malId: effectiveMalId,
-          animeTitle,
-          episode: globalEp,
-          season: detectedSeasonNum ?? null,
-          items: [],
-          hasSub: false,
-          hasDub: false,
-          hasRaw: false,
-          hasMultiAudio: false,
-          verifiedAudioLanguages: [],
-        }
-      ),
     ]);
 
     const desidubEntries = desidubResult.entries;
@@ -4882,31 +4745,6 @@ export async function aniVaultGetCategorizedServers(params: {
       elapsedMs: zanixOutcome.elapsedMs,
       count: zanixCount,
       ...(zanixOutcome.error ? { detail: zanixOutcome.error } : {}),
-    };
-
-    const aniflowDiscovered = aniflowOutcome.value;
-    const aniflowCount = Array.isArray(aniflowDiscovered?.items) ? aniflowDiscovered.items.length : 0;
-    const aniflowPartial = Boolean(
-      aniflowOutcome.timedOut ||
-        aniflowOutcome.failed ||
-        (aniflowDiscovered?.partial && aniflowCount === 0)
-    );
-    if (aniflowPartial) {
-      incompleteProviders.add('aniflow');
-    }
-    providerDiagnostics.aniflow = {
-      status: !effectiveAlId
-        ? 'skipped'
-        : aniflowOutcome.timedOut
-        ? 'timeout'
-        : aniflowOutcome.failed
-        ? 'error'
-        : aniflowCount > 0
-        ? 'ok'
-        : 'empty',
-      elapsedMs: aniflowOutcome.elapsedMs,
-      count: aniflowCount,
-      ...(aniflowDiscovered?.error && aniflowCount === 0 ? { detail: aniflowDiscovered.error } : {}),
     };
 
     providerDiagnostics.anikoto = {
@@ -5457,15 +5295,6 @@ export async function aniVaultGetCategorizedServers(params: {
     appendZanixServers(zanixDiscovered?.dub || [], 'englishDub');
     appendZanixServers((zanixDiscovered as any)?.raw || [], 'raw');
 
-    // ------------------ 7. ANIFLOW NATIVE DISCOVERY (SUB / DUB / VERIFIED MULTI-AUDIO / RAW) ------------------
-    if (Array.isArray(aniflowDiscovered?.items) && aniflowDiscovered.items.length > 0) {
-      for (const afItem of aniflowDiscovered.items) {
-        addToCategory(afItem.category, {
-          ...afItem,
-        });
-      }
-    }
-
     // Promote explicitly-tagged non-generic language streams from embed / englishDub / sub without coercing untagged entries to English
     for (const candidate of [
       ...(categoriesMap.embed || []),
@@ -5664,19 +5493,6 @@ export async function aniVaultGetCategorizedServers(params: {
       count: g.items.length,
     }));
 
-    const verifiedMultiLanguages = Array.from(
-      new Set(
-        multiAudioList
-          .filter((s) => (s as any).audioLanguagesVerified === true && Array.isArray(s.audioLanguages))
-          .flatMap((s) => s.audioLanguages || [])
-          .filter((l) => Boolean(l && l !== 'unknown' && l !== 'multi'))
-      )
-    );
-    const verifiedMultiLangDubCats = verifiedMultiLanguages
-      .filter((l) => l !== 'japanese')
-      .map((l) => getSpecForLangOrCategory(l).category);
-    const mergedAvailableDubs = Array.from(new Set([...availableDubs, ...verifiedMultiLangDubCats]));
-
     const isIncomplete = incompleteProviders.size > 0;
     const basePayload = {
       animeTitle,
@@ -5692,27 +5508,25 @@ export async function aniVaultGetCategorizedServers(params: {
       activeType,
       renimeConnected: Boolean(renimeDiscovered?.connected),
       zanixConnected: Boolean(zanixDiscovered?.connected),
-      aniflowConnected: Boolean(aniflowDiscovered?.connected),
       partial: isIncomplete,
       ...(isIncomplete ? { incompleteProviders: Array.from(incompleteProviders) } : {}),
       providerDiagnostics,
-      hasSub: subList.length > 0 || verifiedMultiLanguages.includes('japanese'),
-      hasEnglishDub: englishDubList.length > 0 || verifiedMultiLanguages.includes('english'),
-      hasDub: hasDub || verifiedMultiLangDubCats.length > 0,
-      hasHindiDub: hindiDubList.length > 0 || verifiedMultiLanguages.includes('hindi'),
-      hasKoreanDub: koreanDubList.length > 0 || verifiedMultiLanguages.includes('korean'),
-      hasTamilDub: (categoriesMap.tamilDub || []).length > 0 || verifiedMultiLanguages.includes('tamil'),
-      hasTeluguDub: (categoriesMap.teluguDub || []).length > 0 || verifiedMultiLanguages.includes('telugu'),
-      hasMalayalamDub: (categoriesMap.malayalamDub || []).length > 0 || verifiedMultiLanguages.includes('malayalam'),
-      hasKannadaDub: (categoriesMap.kannadaDub || []).length > 0 || verifiedMultiLanguages.includes('kannada'),
-      hasBengaliDub: (categoriesMap.bengaliDub || []).length > 0 || verifiedMultiLanguages.includes('bengali'),
+      hasSub: subList.length > 0,
+      hasEnglishDub: englishDubList.length > 0,
+      hasDub,
+      hasHindiDub: hindiDubList.length > 0,
+      hasKoreanDub: koreanDubList.length > 0,
+      hasTamilDub: (categoriesMap.tamilDub || []).length > 0,
+      hasTeluguDub: (categoriesMap.teluguDub || []).length > 0,
+      hasMalayalamDub: (categoriesMap.malayalamDub || []).length > 0,
+      hasKannadaDub: (categoriesMap.kannadaDub || []).length > 0,
+      hasBengaliDub: (categoriesMap.bengaliDub || []).length > 0,
       hasMultiAudio: multiAudioList.length > 0 || Boolean(renimeDiscovered?.hasMultiAudio),
-      verifiedMultiLanguages,
       hasUnknownAudio: unknownAudioList.length > 0,
       hasRaw: rawList.length > 0,
       rawCount: rawList.length,
       hasEmbed: embedList.length > 0,
-      availableDubs: mergedAvailableDubs,
+      availableDubs,
       dubGroups: mappedDubGroups,
       dubLanguageGroups: mappedDubGroups,
       hindiStatus: null,
@@ -5789,7 +5603,6 @@ export function getCategorizedServerReliabilityRank(item: Partial<CategorizedSer
   if (prov.startsWith('zokoanime')) return 8;
   if (prov.startsWith('desidub')) return 9;
   if (prov.includes('animesalt') || /(ravok|abyss)/i.test(srvName)) return 10;
-  if (prov.startsWith('aniflow:')) return 11;
   if (/(anipm|animeheaven|animegg|tooniboy|mmani|animedunya|kaa|zephyrix|zanix)/i.test(`${prov} ${srvName}`)) return 14;
   return 22;
 }
@@ -5834,7 +5647,7 @@ export async function verifyPlayableStreamResult(candidate: any): Promise<boolea
   const readPrefix = async (url: string, maxBytes: number, rangeHeader?: string): Promise<{ status: number; ct: string; text: string } | null> => {
     try {
       const headers = { ...baseHeaders, ...(rangeHeader ? { Range: rangeHeader } : {}) };
-      const res = await fetch(url, { method: 'GET', headers, signal: AbortSignal.timeout(3200) });
+      const res = await fetch(url, { method: 'GET', headers, signal: AbortSignal.timeout(1600) });
       const ct = String(res.headers.get('content-type') || '').toLowerCase();
       let text = '';
       if (res.body) {
@@ -6192,57 +6005,6 @@ export async function aniVaultResolveServerStream(params: {
         error: embedValidation.error,
       };
     }
-  }
-
-  // -3. AniFlow Anime Network (Per-source SUB / DUB / Verified Multi-Audio / RAW with strict identity & season matching)
-  if (provRaw.startsWith('aniflow:') || rawServerId.startsWith('aniflow-')) {
-    const afRes = await resolveAniFlowStream({
-      serverId: params.serverId,
-      provider: provRaw,
-      anilistId: effectiveAlId,
-      malId: effectiveMalId,
-      title: animeTitle,
-      titles: wawTitleCandidates,
-      format: expectedFmt,
-      season: resolveSeasonNum,
-      ep: globalEp,
-      type: isRawCategoryOrType ? 'raw' : type,
-      lang: requestedLang,
-    });
-    if (!afRes.ok || afRes.unavailable || !afRes.streamUrl) {
-      return {
-        unavailable: true,
-        error: afRes.error || `AniFlow server (${params.serverName || provRaw}) is unavailable for Episode ${ep}.`,
-      };
-    }
-    const candidate = {
-      ...streamIdentity,
-      serverId: params.serverId || afRes.serverId,
-      streamUrl: afRes.streamUrl,
-      m3u8: afRes.m3u8 || null,
-      mp4: afRes.mp4 || null,
-      embedUrl: afRes.embedUrl || null,
-      downloadUrl: passedDownloadUrl,
-      playbackMode: afRes.playbackMode || 'hls',
-      serverName: afRes.serverName || params.serverName || 'AniFlow HD',
-      provider: afRes.provider || provRaw,
-      subtitles: afRes.subtitles || [],
-      audioTracks: afRes.audioTracks || [],
-      embeddedAudioTracks: afRes.embeddedAudioTracks || [],
-      audioLanguages: afRes.audioLanguages || [],
-      audioLanguagesVerified: Boolean(afRes.audioLanguagesVerified),
-      multilingual: Boolean(afRes.multilingual),
-      detectedLanguage: afRes.detectedLanguage || (type === 'sub' ? 'japanese' : 'english'),
-      intro: afRes.intro || null,
-      outro: afRes.outro || null,
-    };
-    if (candidate.playbackMode === 'hls' && !(await verifyPlayableStreamResult(candidate))) {
-      return {
-        unavailable: true,
-        error: `AniFlow server (${candidate.serverName}) returned an unplayable stream for Episode ${ep}.`,
-      };
-    }
-    return candidate;
   }
 
   // -2. Zanix Anime API 4 (R-Cloud, T-Cloud, Per-Episode SUB/DUB with Cloudflare-Iframe & DUB->SUB guards)
@@ -6643,40 +6405,6 @@ export async function aniVaultResolveServerStream(params: {
     if (avxLangFallback && avxLangFallback.streamUrl) {
       return { ...streamIdentity, ...avxLangFallback, subtitles: filterValidSubtitles(avxLangFallback.subtitles) };
     }
-
-    const afLangFallback = await resolveAniFlowStream({
-      anilistId: effectiveAlId,
-      malId: effectiveMalId,
-      title: animeTitle,
-      titles: wawTitleCandidates,
-      format: expectedFmt,
-      season: resolveSeasonNum,
-      ep: globalEp,
-      type: 'dub',
-      lang: reqSpec.lang,
-    }).catch(() => null);
-    if (afLangFallback && afLangFallback.ok && afLangFallback.streamUrl) {
-      const candidate = {
-        ...streamIdentity,
-        streamUrl: afLangFallback.streamUrl,
-        m3u8: afLangFallback.m3u8 || null,
-        embedUrl: afLangFallback.embedUrl || null,
-        playbackMode: afLangFallback.playbackMode || ('hls' as const),
-        serverName: afLangFallback.serverName || 'AniFlow',
-        provider: afLangFallback.provider || 'aniflow',
-        subtitles: afLangFallback.subtitles || [],
-        audioTracks: afLangFallback.audioTracks || [],
-        embeddedAudioTracks: afLangFallback.embeddedAudioTracks || [],
-        audioLanguages: afLangFallback.audioLanguages || [],
-        audioLanguagesVerified: Boolean(afLangFallback.audioLanguagesVerified),
-        multilingual: Boolean(afLangFallback.multilingual),
-        detectedLanguage: afLangFallback.detectedLanguage || reqSpec.lang,
-        intro: afLangFallback.intro || null,
-        outro: afLangFallback.outro || null,
-      };
-      if (await verifyPlayableStreamResult(candidate)) return candidate;
-    }
-
     return {
       unavailable: true,
       error: `${reqSpec.label} is not available for "${animeTitle || 'this anime'}" Episode ${ep}.`,
@@ -6950,40 +6678,6 @@ export async function aniVaultResolveServerStream(params: {
     }).catch(() => null);
     if (avxFallback && avxFallback.streamUrl) {
       const candidate = { ...streamIdentity, ...avxFallback, subtitles: filterValidSubtitles(avxFallback.subtitles) };
-      if (await verifyPlayableStreamResult(candidate)) return candidate;
-    }
-
-    // 4b. Try AniFlow (API 6) failover within strict requested audio mode
-    const afFallback = await resolveAniFlowStream({
-      anilistId: effectiveAlId,
-      malId: effectiveMalId,
-      title: animeTitle,
-      titles: wawTitleCandidates,
-      format: expectedFmt,
-      season: resolveSeasonNum,
-      ep: globalEp,
-      type,
-      lang: preferLang,
-    }).catch(() => null);
-    if (afFallback && afFallback.ok && afFallback.streamUrl) {
-      const candidate = {
-        ...streamIdentity,
-        streamUrl: afFallback.streamUrl,
-        m3u8: afFallback.m3u8 || null,
-        embedUrl: afFallback.embedUrl || null,
-        playbackMode: afFallback.playbackMode || ('hls' as const),
-        serverName: afFallback.serverName || 'AniFlow',
-        provider: afFallback.provider || 'aniflow',
-        subtitles: afFallback.subtitles || [],
-        audioTracks: afFallback.audioTracks || [],
-        embeddedAudioTracks: afFallback.embeddedAudioTracks || [],
-        audioLanguages: afFallback.audioLanguages || [],
-        audioLanguagesVerified: Boolean(afFallback.audioLanguagesVerified),
-        multilingual: Boolean(afFallback.multilingual),
-        detectedLanguage: afFallback.detectedLanguage || preferLang,
-        intro: afFallback.intro || null,
-        outro: afFallback.outro || null,
-      };
       if (await verifyPlayableStreamResult(candidate)) return candidate;
     }
 

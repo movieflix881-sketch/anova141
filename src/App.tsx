@@ -23,9 +23,7 @@ function isChunkLoadError(error: unknown): boolean {
     /failed to fetch dynamically imported module/i.test(msg) ||
     /error loading dynamically imported module/i.test(msg) ||
     /loading chunk [\d]+ failed/i.test(msg) ||
-    /chunkloaderror/i.test(msg) ||
-    /dispatcher\.(useContext|useState|useEffect|useRef|useMemo)/i.test(msg) ||
-    /reading ['"]useContext['"]/i.test(msg)
+    /chunkloaderror/i.test(msg)
   );
 }
 

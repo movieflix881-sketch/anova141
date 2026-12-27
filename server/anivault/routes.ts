@@ -67,7 +67,7 @@ export function rewriteHlsPlaylist(req: Request, body: string, sourceUrl: string
   }
 
   let firstAudioMarked = false;
-  let seenExtM3u = false;
+  let hasExtM3uHeader = false;
   const outputLines: string[] = [];
 
   for (const line of lines) {
@@ -76,11 +76,10 @@ export function rewriteHlsPlaylist(req: Request, body: string, sourceUrl: string
       outputLines.push(line);
       continue;
     }
-
     if (trimmed === '#EXTM3U') {
-      if (seenExtM3u) continue;
-      seenExtM3u = true;
-      outputLines.push(trimmed);
+      if (hasExtM3uHeader) continue;
+      hasExtM3uHeader = true;
+      outputLines.push(line);
       continue;
     }
 
@@ -207,7 +206,7 @@ router.get('/proxy/hls', async (req: Request, res: Response) => {
   }
 
   const buildReqConfig = (targetUrl: string, opts: { refHeader?: string; originHeader?: string; includeOrigin?: boolean } = {}) => {
-    const isRelayTarget = /(?:^|\.)(?:api[23]?|aniflow)\.anova\.cc\.cd$/i.test((() => { try { return new URL(targetUrl).hostname; } catch { return ''; } })());
+    const isRelayTarget = /(?:^|\.)api[23]?\.anova\.cc\.cd$/i.test((() => { try { return new URL(targetUrl).hostname; } catch { return ''; } })());
     const finalRef = opts.refHeader ?? referer;
     const finalOrg = isRelayTarget ? undefined : (opts.includeOrigin === false ? undefined : (opts.originHeader ?? origin));
     return {
@@ -244,7 +243,7 @@ router.get('/proxy/hls', async (req: Request, res: Response) => {
             return await axios.get(url, buildReqConfig(url, cand));
           } catch (_) {}
         }
-        const isAlreadyAnovaRelay = /(?:^|\.)(?:api[23]?|aniflow)\.anova\.cc\.cd$/i.test((() => { try { return new URL(url).hostname; } catch { return ''; } })());
+        const isAlreadyAnovaRelay = /(?:^|\.)api[23]?\.anova\.cc\.cd$/i.test((() => { try { return new URL(url).hostname; } catch { return ''; } })());
         if (!isAlreadyAnovaRelay) {
           const relayParams = new URLSearchParams({ url });
           if (effectiveRef) relayParams.set('ref', effectiveRef);

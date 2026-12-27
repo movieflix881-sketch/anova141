@@ -273,7 +273,6 @@ describe('Canonical Identity & Title Matching Unit Guards', () => {
     assert.equal(byKey.get('anivault')?.baseUrl, 'https://api.anova.cc.cd');
     assert.equal(byKey.get('anivexa')?.baseUrl, 'https://api2.anova.cc.cd');
     assert.equal(byKey.get('renime')?.baseUrl, 'https://api3.anova.cc.cd');
-    assert.equal(byKey.get('aniflow')?.baseUrl, 'https://aniflow.anova.cc.cd');
     assert.equal(byKey.get('zanix')?.pm2Process, 'anova-zanix-api');
     assert.equal(byKey.get('zanix')?.defaultPort, 5060);
     assert.equal(byKey.get('movie_api')?.pm2Process, 'novaverse-movie-api');

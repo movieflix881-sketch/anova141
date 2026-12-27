@@ -135,7 +135,7 @@ const telemetryStore: Record<ApiProviderKey, ApiAdapterTelemetry> = {
   },
   aniflow: {
     id: 'aniflow',
-    name: 'API 6 — AniFlow Anime Network',
+    name: 'AniFlow',
     category: 'anime',
     baseUrl: 'https://aniflow.anova.cc.cd',
     docsUrl: 'https://aniflow.anova.cc.cd',
@@ -154,7 +154,7 @@ const telemetryStore: Record<ApiProviderKey, ApiAdapterTelemetry> = {
     failedRequests: 0,
     partialFallbackCount: 0,
     supportedProviders: ['katana', 'flow', 'animex', 'buzz'],
-    features: ['AniList Play Lookup', 'SUB/DUB', 'Multi-Audio HLS', 'Subtitles', 'Intro/Outro Timestamps'],
+    features: ['Episode source discovery', 'Verified HLS audio metadata', 'Subtitles'],
     recentErrors: [],
   },
   movie_api: {
